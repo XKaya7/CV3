@@ -1,7 +1,7 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { type Point, applyPerspectiveTransform } from '../utils/perspective';
 
-const CORNER_RADIUS = 8;
+const CORNER_RADIUS = 16;
 const CORNER_COLORS = ['#ef4444', '#3b82f6', '#22c55e', '#f59e0b'];
 const CORNER_LABELS = ['左上', '右上', '右下', '左下'];
 
@@ -147,37 +147,36 @@ const PerspectiveTool: React.FC<Props> = ({ onClose, selectedLayer, onApply }) =
 		}
 	}, [corners, imgSize.w, imgSize.h, TOP_PADDING, SIDE_PADDING]);
 
-	// Mouse/touch event handlers
-	const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+	// Pointer事件支持，兼容触屏和鼠标
+	const getCanvasXY = (clientX: number, clientY: number) => {
 		const canvas = canvasRef.current;
-		if (!canvas) return;
+		if (!canvas) return { x: 0, y: 0 };
 		const rect = canvas.getBoundingClientRect();
-		const x = (e.clientX - rect.left) * (canvas.width / rect.width);
-		const y = (e.clientY - rect.top) * (canvas.height / rect.height);
+		return {
+			x: (clientX - rect.left) * (canvas.width / rect.width),
+			y: (clientY - rect.top) * (canvas.height / rect.height),
+		};
+	};
 
+	const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+		const { x, y } = getCanvasXY(e.clientX, e.clientY);
 		for (let i = 0; i < corners.length; i++) {
 			const p = corners[i];
 			const dx = x - (p.x + SIDE_PADDING);
 			const dy = y - (p.y + TOP_PADDING);
 			if (dx * dx + dy * dy <= CORNER_RADIUS * CORNER_RADIUS * 4) {
-				// Save current state to history before starting to drag
 				setCornersHistory(prev => [...prev, corners]);
 				setCornersFuture([]);
 				setDragging(i);
+				(e.target as HTMLElement).setPointerCapture(e.pointerId);
 				return;
 			}
 		}
 	};
 
-	const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+	const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
 		if (dragging === null) return;
-
-		const canvas = canvasRef.current;
-		if (!canvas) return;
-		const rect = canvas.getBoundingClientRect();
-		const x = (e.clientX - rect.left) * (canvas.width / rect.width);
-		const y = (e.clientY - rect.top) * (canvas.height / rect.height);
-
+		const { x, y } = getCanvasXY(e.clientX, e.clientY);
 		const newCorners = [...corners];
 		newCorners[dragging] = {
 			x: Math.max(-SIDE_PADDING, Math.min(imgSize.w + SIDE_PADDING, x - SIDE_PADDING)),
@@ -186,8 +185,9 @@ const PerspectiveTool: React.FC<Props> = ({ onClose, selectedLayer, onApply }) =
 		setCorners(newCorners);
 	};
 
-	const handleMouseUp = () => {
+	const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
 		setDragging(null);
+		(e.target as HTMLElement).releasePointerCapture(e.pointerId);
 	};
 
 	const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
@@ -454,12 +454,13 @@ const PerspectiveTool: React.FC<Props> = ({ onClose, selectedLayer, onApply }) =
 				>
 					<canvas
 						ref={canvasRef}
-						onMouseDown={handleMouseDown}
-						onMouseMove={handleMouseMove}
-						onMouseUp={handleMouseUp}
-						onMouseLeave={handleMouseUp}
+						onPointerDown={handlePointerDown}
+						onPointerMove={handlePointerMove}
+						onPointerUp={handlePointerUp}
+						onPointerLeave={handlePointerUp}
 						onWheel={handleWheel}
 						style={{
+							touchAction: 'none',
 							cursor: dragging !== null ? 'grabbing' : 'grab',
 							maxWidth: '100%',
 							display: 'block',
