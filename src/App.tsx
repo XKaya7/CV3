@@ -137,10 +137,12 @@ function renderTextToCanvas(text: string, fontSize: number, fontFamily: string, 
 }
 
 function renderShapeToCanvas(shapeType: string, size: number, color: string, fill: boolean, strokeW: number): HTMLCanvasElement {
+  const padding = Math.ceil(strokeW / 2) + 2;
+  const canvasSize = size + padding * 2;
   const c = document.createElement('canvas');
-  c.width = size; c.height = size;
+  c.width = canvasSize; c.height = canvasSize;
   const ctx = c.getContext('2d')!;
-  const cx = size / 2, cy = size / 2, r = size * 0.42;
+  const cx = canvasSize / 2, cy = canvasSize / 2, r = size * 0.42;
   ctx.lineWidth = strokeW;
   ctx.strokeStyle = color;
   ctx.fillStyle = color;
@@ -364,10 +366,72 @@ export function App() {
 
   const panelDrag = useRef({ active: false, startX: 0, startWidth: 0 });
 
+  const handleLayerSelect = useCallback((id: string | null) => {
+    setSelectedLayerId(id);
+    setSelectedLayerIds(id ? [id] : []);
+    setShowBorders(true);
+    if (id) setPanelCollapsed(false);
+  }, []);
+
   // Set initial viewport on mount (session persistence removed for stability)
   useEffect(() => {
     setViewport({ panX: window.innerWidth / 2, panY: window.innerHeight / 2, zoom: 1 });
   }, []);
+
+  // 粘贴图片事件处理
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf('image') !== -1) {
+          e.preventDefault();
+          const blob = items[i].getAsFile();
+          if (!blob) return;
+          
+          const reader = new FileReader();
+          reader.onload = (event) => {
+            const img = new Image();
+            img.onload = () => {
+              const id = `layer-${++layerCounter}`;
+              const canvas = document.createElement('canvas');
+              canvas.width = img.width;
+              canvas.height = img.height;
+              const ctx = canvas.getContext('2d')!;
+              ctx.drawImage(img, 0, 0);
+              
+              const fc = cloneCanvas(canvas);
+              const thumb = createThumb(canvas);
+              const vp = viewport;
+              const worldCX = (window.innerWidth / 2 - vp.panX) / vp.zoom;
+              const worldCY = (window.innerHeight / 2 - vp.panY) / vp.zoom;
+              const imageCropBounds = computeCropBounds(canvas);
+              
+              const newLayer: Layer = {
+                id, name: `Image: ${id}`, type: 'image',
+                visible: true, locked: false, opacity: 1, blendMode: 'source-over',
+                x: worldCX - img.width / 2, y: worldCY - img.height / 2,
+                width: img.width, height: img.height,
+                scaleX: 1, scaleY: 1, rotation: 0, flipH: false, flipV: false,
+                image: img, filteredCanvas: fc, thumbUrl: thumb,
+                filters: { ...defaultFilters }, layerSaturation: 100, globalHueRotate: 0,
+                cropBounds: imageCropBounds,
+              };
+              setLayers(prev => [...prev, newLayer]);
+              handleLayerSelect(id);
+            };
+            img.src = event.target?.result as string;
+          };
+          reader.readAsDataURL(blob);
+          return;
+        }
+      }
+    };
+    
+    document.addEventListener('paste', handlePaste);
+    return () => document.removeEventListener('paste', handlePaste);
+  }, [viewport, handleLayerSelect]);
 
   const updateUndoRedoCounts = useCallback((layerId: string | null) => {
     if (!layerId) { setUndoCount(0); setRedoCount(0); return; }
@@ -376,13 +440,6 @@ export function App() {
   }, []);
 
   useEffect(() => { updateUndoRedoCounts(selectedLayerId); }, [selectedLayerId, updateUndoRedoCounts]);
-
-  const handleLayerSelect = useCallback((id: string | null) => {
-    setSelectedLayerId(id);
-    setSelectedLayerIds(id ? [id] : []);
-    setShowBorders(true);
-    if (id) setPanelCollapsed(false);
-  }, []);
 
   const handleBoxSelect = useCallback((ids: string[]) => {
     setSelectedLayerIds(ids);
@@ -1037,6 +1094,93 @@ export function App() {
       URL.revokeObjectURL(url);
     }, 'image/png');
   }, [layers]);
+
+  const handleCopyLayerToClipboard = useCallback((id: string) => {
+    const layer = layers.find(l => l.id === id);
+    if (!layer) return;
+    const source = layer.type === 'drawing' ? layer.drawingCanvas : layer.filteredCanvas;
+    if (!source) return;
+    const exportW = Math.round(layer.width * layer.scaleX);
+    const exportH = Math.round(layer.height * layer.scaleY);
+    if (exportW <= 0 || exportH <= 0) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = exportW; canvas.height = exportH;
+    const ctx = canvas.getContext('2d')!;
+    ctx.save(); ctx.globalAlpha = layer.opacity;
+    ctx.translate(exportW / 2, exportH / 2);
+    ctx.scale(layer.flipH ? -1 : 1, layer.flipV ? -1 : 1);
+    ctx.translate(-exportW / 2, -exportH / 2);
+    ctx.drawImage(source, 0, 0, layer.width, layer.height, 0, 0, exportW, exportH);
+    ctx.restore();
+    canvas.toBlob(blob => {
+      if (!blob) return;
+      navigator.clipboard.write([
+        new ClipboardItem({ 'image/png': blob })
+      ]).then(() => {
+        alert('已复制到剪贴板！');
+      }).catch(err => {
+        console.error('复制失败:', err);
+        alert('复制失败，请重试');
+      });
+    }, 'image/png');
+  }, [layers]);
+
+  // Paste image from system clipboard (reads image/png or other image types)
+  const handlePasteFromClipboard = useCallback(async () => {
+    if (!navigator.clipboard || !navigator.clipboard.read) {
+      alert('无法直接读取剪贴板。请使用键盘粘贴（Ctrl+V）或在浏览器允许剪贴板读取权限后重试。');
+      return;
+    }
+
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        for (const type of item.types) {
+          if (type.startsWith('image/')) {
+            const blob = await item.getType(type);
+            const img = new Image();
+            const url = URL.createObjectURL(blob);
+            img.onload = () => {
+              const id = `layer-${++layerCounter}`;
+              const canvas = document.createElement('canvas');
+              canvas.width = img.width; canvas.height = img.height;
+              const ctx = canvas.getContext('2d')!;
+              ctx.drawImage(img, 0, 0);
+              const fc = cloneCanvas(canvas);
+              const thumb = createThumb(canvas);
+              const vp = viewport;
+              const worldCX = (window.innerWidth / 2 - vp.panX) / vp.zoom;
+              const worldCY = (window.innerHeight / 2 - vp.panY) / vp.zoom;
+              const imageCropBounds = computeCropBounds(canvas);
+              const newLayer: Layer = {
+                id, name: `Image: ${id}`, type: 'image',
+                visible: true, locked: false, opacity: 1, blendMode: 'source-over',
+                x: worldCX - img.width / 2, y: worldCY - img.height / 2,
+                width: img.width, height: img.height,
+                scaleX: 1, scaleY: 1, rotation: 0, flipH: false, flipV: false,
+                image: img, filteredCanvas: fc, thumbUrl: thumb,
+                filters: { ...defaultFilters }, layerSaturation: 100, globalHueRotate: 0,
+                cropBounds: imageCropBounds,
+              };
+              setLayers(prev => [...prev, newLayer]);
+              handleLayerSelect(id);
+              URL.revokeObjectURL(url);
+            };
+            img.onerror = () => {
+              URL.revokeObjectURL(url);
+              alert('无法读取剪贴板中的图片');
+            };
+            img.src = url;
+            return;
+          }
+        }
+      }
+      alert('剪贴板中未检测到图片（PNG/JPEG）');
+    } catch (err) {
+      console.error('读取剪贴板失败', err);
+      alert('无法访问剪贴板，请尝试使用 Ctrl+V 粘贴图片');
+    }
+  }, [viewport, handleLayerSelect]);
 
   // ========== PERSPECTIVE TRANSFORM ==========
   const handleApplyPerspective = useCallback((transformedCanvas: HTMLCanvasElement, offset?: { offsetX: number; offsetY: number }) => {
@@ -1876,7 +2020,7 @@ export function App() {
               {!shapeFill && (
                 <div>
                   <div className="flex justify-between text-[11px] mb-0.5"><span className="text-gray-400">Stroke Width</span><span className="text-gray-500">{shapeStrokeW}px</span></div>
-                  <input type="range" min="1" max="20" value={shapeStrokeW} onChange={e => setShapeStrokeW(+e.target.value)} style={{ touchAction: 'none' }} />
+                  <input type="range" min="1" max="50" value={shapeStrokeW} onChange={e => setShapeStrokeW(+e.target.value)} style={{ touchAction: 'none' }} />
                 </div>
               )}
               <div>
@@ -1985,7 +2129,7 @@ export function App() {
           onLayerUpdate={updateLayer} onLayerDuplicate={duplicateLayer}
           onLayerReorder={moveLayerOrder} onFlipLayer={flipLayer}
           onUpdateFilters={updateLayerFilters} onExport={handleExport}
-          onExportSingle={handleExportSingle} onUndo={handleUndo} onRedo={handleRedo}
+          onExportSingle={handleExportSingle} onCopyToClipboard={handleCopyLayerToClipboard} onPasteFromClipboard={handlePasteFromClipboard} onUndo={handleUndo} onRedo={handleRedo}
           undoCount={undoCount} redoCount={redoCount} panelWidth={panelWidth}
           collapsed={panelCollapsed}
           onReRenderText={reRenderTextLayer} onReRenderShape={reRenderShapeLayer}

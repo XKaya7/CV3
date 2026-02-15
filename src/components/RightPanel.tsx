@@ -33,6 +33,8 @@ interface RightPanelProps {
   onUpdateFilters: (id: string, filters: Partial<LayerFilters>, preview?: boolean) => void;
   onExport: () => void;
   onExportSingle: (id: string) => void;
+  onCopyToClipboard?: (id: string) => void;
+  onPasteFromClipboard?: () => void;
   onUndo: () => void;
   onRedo: () => void;
   undoCount: number;
@@ -210,6 +212,8 @@ export const RightPanel: React.FC<RightPanelProps> = ({
   onUpdateFilters,
   onExport,
   onExportSingle,
+  onCopyToClipboard,
+  onPasteFromClipboard,
   onUndo,
   onRedo,
   undoCount,
@@ -914,17 +918,40 @@ export const RightPanel: React.FC<RightPanelProps> = ({
             {layers.length > 0 && (
               <div className="mt-3 pt-3 border-t border-[#2a2d45] px-1 space-y-2">
                 {selectedLayer && (
-                  <button
-                    onClick={() => onExportSingle(selectedLayer.id)}
-                    className="w-full py-3 bg-[#252840] active:bg-[#4f7cff] text-gray-300 active:text-white text-[12px] font-medium rounded-xl transition-all active:scale-[0.98] flex items-center justify-center gap-2 border border-[#2a2d45]"
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <rect x="3" y="3" width="18" height="18" rx="2" />
-                      <path d="M12 8v8" />
-                      <path d="M8 12l4 4 4-4" />
-                    </svg>
-                    Export Selected
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => onExportSingle(selectedLayer.id)}
+                      className="flex-1 py-3 bg-[#252840] active:bg-[#4f7cff] text-gray-300 active:text-white text-[12px] font-medium rounded-xl transition-all active:scale-[0.98] flex items-center justify-center gap-2 border border-[#2a2d45]"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <rect x="3" y="3" width="18" height="18" rx="2" />
+                        <path d="M12 8v8" />
+                        <path d="M8 12l4 4 4-4" />
+                      </svg>
+                      Export
+                    </button>
+                    <div className="flex gap-2">
+                      {onCopyToClipboard && (
+                        <button
+                          onClick={() => onCopyToClipboard(selectedLayer.id)}
+                          className="flex-1 py-3 bg-[#252840] active:bg-[#4f7cff] text-gray-300 active:text-white text-[12px] font-medium rounded-xl transition-all active:scale-[0.98] flex items-center justify-center gap-2 border border-[#2a2d45]"
+                          title="复制到剪贴板"
+                        >
+                          📋 Copy
+                        </button>
+                      )}
+
+                      {onPasteFromClipboard && (
+                        <button
+                          onClick={() => onPasteFromClipboard()}
+                          className="flex-1 py-3 bg-[#252840] active:bg-[#4f7cff] text-gray-300 active:text-white text-[12px] font-medium rounded-xl transition-all active:scale-[0.98] flex items-center justify-center gap-2 border border-[#2a2d45]"
+                          title="从系统剪贴板粘贴图片"
+                        >
+                          📥 Paste PNG
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 )}
                 <button
                   onClick={onExport}
@@ -1503,7 +1530,7 @@ export const RightPanel: React.FC<RightPanelProps> = ({
                       <DebouncedSlider
                         label="Width"
                         value={selectedLayer.filters.strokeWidth}
-                        min={1} max={20}
+                        min={1} max={60}
                         onChange={v => onUpdateFilters(selectedLayer.id, { strokeWidth: v }, true)}
                         onChangeEnd={v => onUpdateFilters(selectedLayer.id, { strokeWidth: v })}
                         displayFn={v => `${v}px`}
